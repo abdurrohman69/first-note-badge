@@ -1,239 +1,123 @@
 #!/usr/bin/env python3
-"""FIRST NOTE: Badge Presentation Sprint — entry program (program/v1).
-
-Writes one image to /output/entry.png: a clean, high-contrast presentation
-of the FIRST NOTE stamp in the Detail Passport section of the entrant's
-profile page, with the name, Prelude Pass number and personal 8-note
-melody all legible at a glance.
-
-Gate (RULES.txt): whole PNG or JPEG, at most 1 MiB (1,048,576 bytes) and
-1024 x 1024 pixels. Output here is a 1024 x 1024 PNG.
-
-Everything is drawn from scratch with Pillow primitives — no external
-assets, no network, no randomness — so the output is fully deterministic.
-"""
-
-import math
-import os
-
-from PIL import Image, ImageDraw, ImageFont
-
-W, H = 1024, 1024
-OUT_PATH = "/output/entry.png"
-
-# --- palette ---------------------------------------------------------------
-INK_BG_TOP = (13, 16, 48)        # deep indigo
-INK_BG_BOT = (28, 20, 64)        # violet-indigo
-GOLD = (212, 175, 105)           # stamp gold
-GOLD_BRIGHT = (240, 205, 130)
-GOLD_DIM = (150, 122, 70)
-WHITE = (245, 242, 235)
-MUTED = (176, 174, 200)
-CARD_BG = (16, 19, 54)
-CARD_EDGE = (212, 175, 105)
-STAFF_LINE = (120, 116, 160)
-
-# --- entrant details (original to this entry) -------------------------------
-NAME = "JOLLY WREN"
-HANDLE = "@jolly-wren-53-5611"
-PASS_NO = "No. 53-5611"
-# Personal 8-note melody, letters shown under each note on the staff.
-MELODY = ["C", "E", "G", "A", "G", "E", "D", "C"]
-# Staff steps above the bottom line (diatonic steps; higher = higher pitch).
-MELODY_STEPS = [0, 2, 4, 5, 4, 2, 1, 0]
-
-
-# --- fonts -----------------------------------------------------------------
-def _load_font(bold, size):
-    candidates = []
-    if bold:
-        candidates = [
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        ]
+"""FIRST NOTE badge presentation - pure stdlib PNG writer (no Pillow).
+Writes 1024x1024 PNG to /output/entry.png (fallback ./entry.png)."""
+import math, os, struct, zlib
+W=H=1024
+TOP=(13,16,48); BOT=(28,20,64); GOLD=(212,175,105); GB=(240,205,130)
+GD=(150,122,70); WHITE=(245,242,235); MUTED=(176,174,200)
+CARD=(16,19,54); STAFF=(120,116,160)
+buf=bytearray(W*H*3)
+for y in range(H):
+    t=y/(H-1); c=bytes((int(TOP[i]+(BOT[i]-TOP[i])*t) for i in range(3)))
+    buf[y*W*3:(y+1)*W*3]=c*W
+def px(x,y,c):
+    x=int(x); y=int(y)
+    if 0<=x<W and 0<=y<H:
+        i=(y*W+x)*3; buf[i:i+3]=bytes(c)
+def rect(x0,y0,x1,y1,c,fill=False,w=1):
+    if fill:
+        for y in range(int(y0),int(y1)+1):
+            for x in range(int(x0),int(x1)+1): px(x,y,c)
     else:
-        candidates = [
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        ]
-    for path in candidates:
-        if os.path.exists(path):
-            try:
-                return ImageFont.truetype(path, size)
-            except OSError:
-                continue
-    return ImageFont.load_default(size)
-
-
-def font(bold, size):
-    return _load_font(bold, size)
-
-
-def text_w(draw, s, fnt):
-    box = draw.textbbox((0, 0), s, font=fnt)
-    return box[2] - box[0]
-
-
-def draw_centered(draw, cx, y, s, fnt, fill):
-    w = text_w(draw, s, fnt)
-    draw.text((cx - w / 2, y), s, font=fnt, fill=fill)
-
-
-def draw_tracked(draw, cx, y, s, fnt, fill, tracking=6):
-    """Draw text with extra letter spacing, centered on cx."""
-    widths = [text_w(draw, ch, fnt) for ch in s]
-    total = sum(widths) + tracking * (len(s) - 1)
-    x = cx - total / 2
-    for ch, w in zip(s, widths):
-        draw.text((x, y), ch, font=fnt, fill=fill)
-        x += w + tracking
-
-
-def draw_arc_text(draw, cx, cy, radius, s, fnt, fill, start_deg, end_deg,
-                  flip=False):
-    """Draw characters evenly along a circular arc (degrees, 0 = east).
-
-    flip=False: glyph tops point outward (top arc, reads left to right as
-    the angle grows). flip=True: glyph tops point inward (bottom arc, pass
-    start > end so the text still reads left to right).
-    """
-    n = len(s)
-    if n == 0:
-        return
-    for i, ch in enumerate(s):
-        t = start_deg + (end_deg - start_deg) * (i / (n - 1) if n > 1 else 0.5)
-        rad = math.radians(t)
-        x = cx + radius * math.cos(rad)
-        y = cy + radius * math.sin(rad)
-        # Render the glyph upright-ish: rotate so its top points outward
-        # (or inward when flip=True).
-        glyph = Image.new("RGBA", (60, 60), (0, 0, 0, 0))
-        gd = ImageDraw.Draw(glyph)
-        gd.text((30, 30), ch, font=fnt, fill=fill + (255,), anchor="mm")
-        angle = -(t - 90) if flip else -(t + 90)
-        rotated = glyph.rotate(angle, resample=Image.BICUBIC, center=(30, 30))
-        draw._image.paste(rotated, (int(x - 30), int(y - 30)), rotated)
-
-
-# --- background ------------------------------------------------------------
-def make_background():
-    img = Image.new("RGB", (W, H), INK_BG_TOP)
-    px = img.load()
-    for y in range(H):
-        t = y / (H - 1)
-        r = int(INK_BG_TOP[0] + (INK_BG_BOT[0] - INK_BG_TOP[0]) * t)
-        g = int(INK_BG_TOP[1] + (INK_BG_BOT[1] - INK_BG_TOP[1]) * t)
-        b = int(INK_BG_TOP[2] + (INK_BG_BOT[2] - INK_BG_TOP[2]) * t)
-        for x in range(W):
-            px[x, y] = (r, g, b)
-    draw = ImageDraw.Draw(img, "RGBA")
-    # Faint music staff lines drifting across the background.
-    for i, y0 in enumerate((150, 300, 700, 850)):
-        for k in range(5):
-            y = y0 + k * 14
-            draw.line([(0, y), (W, y)], fill=(255, 255, 255, 10), width=2)
-    # Soft glow behind the stamp.
-    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    for r, a in ((300, 14), (270, 18), (235, 24)):
-        gd.ellipse([512 - r, 380 - r, 512 + r, 380 + r], fill=(212, 175, 105, a))
-    img = Image.alpha_composite(img.convert("RGBA"), glow).convert("RGB")
-    draw = ImageDraw.Draw(img, "RGBA")
-    # Double gold frame.
-    draw.rectangle([18, 18, W - 19, H - 19], outline=GOLD + (255,), width=3)
-    draw.rectangle([30, 30, W - 31, H - 31], outline=GOLD_DIM + (255,), width=1)
-    return img, draw
-
-
-# --- stamp -----------------------------------------------------------------
-def draw_stamp(draw):
-    cx, cy, R = 512, 380, 185
-    # Outer rings.
-    draw.ellipse([cx - R, cy - R, cx + R, cy + R], outline=GOLD, width=6)
-    draw.ellipse([cx - R + 14, cy - R + 14, cx + R - 14, cy + R - 14],
-                 outline=GOLD, width=2)
-    # Arc text: top and bottom of the ring, between the rings and the face.
-    arc_font = font(True, 24)
-    draw_arc_text(draw, cx, cy, R - 30, "★  FIRST NOTE  ★",
-                  arc_font, GOLD_BRIGHT, 210, 330)
-    draw_arc_text(draw, cx, cy, R - 30, "SYMPHONY PRELUDE",
-                  arc_font, GOLD_BRIGHT, 140, 40, flip=True)
-    # Big note glyph.
-    draw_centered(draw, cx, cy - 104, "♪", font(True, 88), GOLD_BRIGHT)
-    # Stamp title.
-    draw_centered(draw, cx, cy - 2, "FIRST NOTE", font(True, 46), WHITE)
-    draw.rectangle([cx - 80, cy + 54, cx + 80, cy + 56], fill=GOLD)
-    draw_centered(draw, cx, cy + 66, "SOUNDCHECK", font(True, 24), GOLD_BRIGHT)
-    draw_centered(draw, cx, cy + 96, "★  EARNED  ★", font(False, 20), MUTED)
-
-
-# --- details card ----------------------------------------------------------
-def draw_details(draw):
-    x0, x1 = 112, 912
-    y0, y1 = 600, 948
-    draw.rounded_rectangle([x0, y0, x1, y1], radius=18,
-                           fill=CARD_BG, outline=CARD_EDGE, width=2)
-    draw.rounded_rectangle([x0 + 8, y0 + 8, x1 - 8, y1 - 8], radius=12,
-                           outline=GOLD_DIM, width=1)
-    cx = (x0 + x1) / 2
-
-    # Row 1: name.
-    draw_centered(draw, cx, y0 + 18, "NAME", font(True, 22), GOLD)
-    draw_centered(draw, cx, y0 + 44, NAME, font(True, 48), WHITE)
-    draw_centered(draw, cx, y0 + 100, HANDLE, font(False, 26), MUTED)
-
-    # Row 2: pass number.
-    draw.line([(x0 + 60, y0 + 138), (x1 - 60, y0 + 138)],
-              fill=GOLD_DIM, width=1)
-    draw_centered(draw, cx, y0 + 150, "PRELUDE PASS", font(True, 22), GOLD)
-    draw_centered(draw, cx, y0 + 176, PASS_NO, font(True, 40), GOLD_BRIGHT)
-
-    # Row 3: 8-note melody on a staff.
-    draw.line([(x0 + 60, y0 + 224), (x1 - 60, y0 + 224)],
-              fill=GOLD_DIM, width=1)
-    draw_centered(draw, cx, y0 + 232, "MY 8-NOTE MELODY",
-                  font(True, 22), GOLD)
-    staff_top = y0 + 274
-    staff_x0, staff_x1 = x0 + 70, x1 - 70
-    step = 7  # pixels per diatonic step
-    base_y = staff_top + 4 * step  # bottom line (C)
-    for k in range(5):
-        y = staff_top + k * step
-        draw.line([(staff_x0, y), (staff_x1, y)], fill=STAFF_LINE, width=2)
-    n = len(MELODY)
-    for i, (letter, st) in enumerate(zip(MELODY, MELODY_STEPS)):
-        nx = staff_x0 + (i + 0.5) * (staff_x1 - staff_x0) / n
-        ny = base_y - st * (step // 2)
-        # Note head + stem.
-        draw.ellipse([nx - 11, ny - 8, nx + 11, ny + 8], fill=GOLD_BRIGHT)
-        draw.line([(nx + 10, ny - 4), (nx + 10, ny - 28)],
-                  fill=GOLD_BRIGHT, width=3)
-        # Letter label under the note, for legibility.
-        draw_centered(draw, nx, staff_top + 5 * step + 6, letter,
-                      font(True, 22), WHITE)
-
-
-def draw_header_footer(draw):
-    draw_tracked(draw, 512, 52, "SYMPHONY PRELUDE", font(True, 26),
-                 GOLD_BRIGHT, tracking=8)
-    draw_centered(draw, 512, 88, "DETAIL PASSPORT", font(True, 46), WHITE)
-    draw.line([(312, 148), (712, 148)], fill=GOLD, width=2)
-    draw_centered(draw, 512, 956, "FIRST NOTE  ·  Detail Passport  ·  Soundcheck",
-                  font(False, 22), MUTED)
-
-
+        for k in range(w):
+            rect(x0+k,y0+k,x1-k,y0+k,c,True); rect(x0+k,y1-k,x1-k,y1-k,c,True)
+            rect(x0+k,y0+k,x0+k,y1-k,c,True); rect(x1-k,y0+k,x1-k,y1-k,c,True)
+def line(x0,y0,x1,y1,c,w=1):
+    n=max(abs(x1-x0),abs(y1-y0),1)
+    for i in range(int(n)+1):
+        x=x0+(x1-x0)*i/n; y=y0+(y1-y0)*i/n
+        for dx in range(-w//2,w//2+1):
+            for dy in range(-w//2,w//2+1): px(x+dx,y+dy,c)
+def ellipse(cx,cy,rx,ry,c,fill=False,w=2):
+    for y in range(int(cy-ry-w),int(cy+ry+w)+1):
+        for x in range(int(cx-rx-w),int(cx+rx+w)+1):
+            d=((x-cx)/rx)**2+((y-cy)/ry)**2
+            if fill and d<=1: px(x,y,c)
+            elif not fill and abs(math.sqrt(d)-1)*min(rx,ry)<=w/2: px(x,y,c)
+# 5x7 bitmap font, rows top->bottom, '#' = on
+F={
+'A':".###./#...#/#...#/#####/#...#/#...#/#...#",'B':"####./#...#/#...#/####./#...#/#...#/####.",
+'C':".####/#..../#..../#..../#..../#..../.####",'D':"####./#...#/#...#/#...#/#...#/#...#/####.",
+'E':"#####/#..../#..../####./#..../#..../#####",'F':"#####/#..../#..../####./#..../#..../#....",
+'G':".####/#..../#..../#.###/#...#/#...#/.###.",'H':"#...#/#...#/#...#/#####/#...#/#...#/#...#",
+'I':"#####/..#../..#../..#../..#../..#../#####",'J':"..###/...#./...#./...#./...#./#..#./.##..",
+'K':"#...#/#..#./#.#../##.../#.#../#..#./#...#",'L':"#..../#..../#..../#..../#..../#..../#####",
+'M':"#...#/##.##/#.#.#/#.#.#/#...#/#...#/#...#",'N':"#...#/##..#/#.#.#/#..##/#...#/#...#/#...#",
+'O':".###./#...#/#...#/#...#/#...#/#...#/.###.",'P':"####./#...#/#...#/####./#..../#..../#....",
+'Q':".###./#...#/#...#/#...#/#.#.#/#..#./.##.#",'R':"####./#...#/#...#/####./#.#../#..#./#...#",
+'S':".####/#..../#..../.###./....#/....#/####.",'T':"#####/..#../..#../..#../..#../..#../..#..",
+'U':"#...#/#...#/#...#/#...#/#...#/#...#/.###.",'V':"#...#/#...#/#...#/#...#/#...#/.#.#./..#..",
+'W':"#...#/#...#/#...#/#.#.#/#.#.#/##.##/#...#",'X':"#...#/.#.#./..#../..#../..#../.#.#./#...#",
+'Y':"#...#/#...#/.#.#./..#../..#../..#../..#..",'Z':"#####/....#/...#./..#../.#.../#..../#####",
+'0':".###./#..##/#.#.#/##..#/#...#/#...#/.###.",'1':"..#../.##../..#../..#../..#../..#../#####",
+'2':".###./#...#/....#/...#./..#../.#.../#####",'3':"#####/...#./..#../...#./....#/#...#/.###.",
+'4':"...#./..##./.#.#./#..#./#####/...#./...#.",'5':"#####/#..../####./....#/....#/#...#/.###.",
+'6':".###./#..../#..../####./#...#/#...#/.###.",'7':"#####/....#/...#./..#../..#../..#../..#..",
+'8':".###./#...#/#...#/.###./#...#/#...#/.###.",'9':".###./#...#/#...#/.####/....#/....#/.###.",
+'-':"...../...../...../#####/...../...../.....",'.':"...../...../...../...../...../.##../.##..",
+'@':".###./#...#/#.###/#.#.#/#.###/#..../.####",' ': "...../...../...../...../...../...../.....",
+'*':"...../#.#.#/.###./#####/.###./#.#.#/.....",'/':"....#/....#/...#./..#../.#.../#..../#....",
+}
+def text(cx,y,s,scale,c,tracking=0):
+    s=s.upper(); adv=6*scale+tracking; total=adv*len(s)-scale-tracking
+    x=cx-total/2
+    for ch in s:
+        glyph=F.get(ch,F[' ']).split('/')
+        for r,row in enumerate(glyph):
+            for col,v in enumerate(row):
+                if v=='#': rect(x+col*scale,y+r*scale,x+(col+1)*scale-1,y+(r+1)*scale-1,c,True)
+        x+=adv
 def main():
-    img, draw = make_background()
-    draw_header_footer(draw)
-    draw_stamp(draw)
-    draw_details(draw)
-    os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
-    img.save(OUT_PATH, format="PNG")
-    size = os.path.getsize(OUT_PATH)
-    print(f"Wrote {OUT_PATH}: {W}x{H} PNG, {size} bytes")
-
-
-if __name__ == "__main__":
-    main()
+    # faint staff lines + glow rings
+    for y0 in (150,300,700,850):
+        for k in range(5): line(0,y0+k*14,W-1,y0+k*14,(35,38,80),2)
+    for r in (300,270,235): ellipse(512,380,r,r,(45,42,78),False,18)
+    rect(18,18,W-19,H-19,GOLD,False,3); rect(30,30,W-31,H-31,GD,False,1)
+    text(512,52,"SYMPHONY PRELUDE",4,GB,8)
+    text(512,92,"DETAIL PASSPORT",7,WHITE,2)
+    line(312,158,712,158,GOLD,3)
+    # stamp
+    cx,cy,R=512,380,185
+    ellipse(cx,cy,R,R,GOLD,False,6); ellipse(cx,cy,R-14,R-14,GOLD,False,2)
+    text(cx,cy-158,"* FIRST NOTE *",3,GB,2)
+    text(cx,cy+128,"SYMPHONY PRELUDE",3,GB,1)
+    # big note: head + stem + flag
+    ellipse(cx-18,cy-62,34,24,GB,True); line(cx+14,cy-70,cx+14,cy-128,GB,7)
+    line(cx+14,cy-128,cx+58,cy-108,GB,7); line(cx+58,cy-108,cx+58,cy-82,GB,5)
+    text(cx,cy-28,"FIRST NOTE",7,WHITE,2)
+    rect(cx-80,cy+36,cx+80,cy+39,GOLD,True)
+    text(cx,cy+52,"SOUNDCHECK",4,GB,3)
+    text(cx,cy+88,"* EARNED *",3,MUTED,2)
+    # details card
+    x0,x1,y0,y1=112,912,600,948
+    rect(x0,y0,x1,y1,CARD,True); rect(x0,y0,x1,y1,GOLD,False,2); rect(x0+8,y0+8,x1-8,y1-8,GD,False,1)
+    text(512,y0+20,"NAME",3,GOLD,4)
+    text(512,y0+48,"JOLLY WREN",7,WHITE,2)
+    text(512,y0+108,"@JOLLY-WREN-53-5611",3,MUTED,1)
+    line(x0+60,y0+142,x1-60,y0+142,GD,1)
+    text(512,y0+154,"PRELUDE PASS",3,GOLD,4)
+    text(512,y0+182,"NO. 53-5611",6,GB,2)
+    line(x0+60,y0+232,x1-60,y0+232,GD,1)
+    text(512,y0+244,"MY 8-NOTE MELODY",3,GOLD,3)
+    staff_top=y0+272; sx0,sx1=x0+70,x1-70
+    for k in range(5): line(sx0,staff_top+k*10,sx1,staff_top+k*10,STAFF,2)
+    melody=["C","E","G","A","G","E","D","C"]; steps=[0,2,4,5,4,2,1,0]
+    for i,(letter,st) in enumerate(zip(melody,steps)):
+        nx=sx0+(i+0.5)*(sx1-sx0)/8; ny=staff_top+40-st*5
+        ellipse(nx,ny,13,9,GB,True); line(nx+12,ny-3,nx+12,ny-34,GB,3)
+        text(nx,staff_top+50,letter,3,WHITE)
+    text(512,962,"FIRST NOTE - DETAIL PASSPORT - SOUNDCHECK",2,MUTED,1)
+    # PNG encode (filter 0 per row)
+    raw=b''.join(b'\x00'+bytes(buf[y*W*3:(y+1)*W*3]) for y in range(H))
+    def chunk(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+    png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',W,H,8,2,0,0,0))
+    png+=chunk(b'IDAT',zlib.compress(raw,9))+chunk(b'IEND',b'')
+    out="/output/entry.png"
+    try:
+        os.makedirs("/output",exist_ok=True)
+        with open(out,"wb") as f: f.write(png)
+    except OSError:
+        out="entry.png"
+        with open(out,"wb") as f: f.write(png)
+    print(f"Wrote {out}: {W}x{H} PNG, {len(png)} bytes")
+if __name__=="__main__": main()

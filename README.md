@@ -26,8 +26,9 @@ Entry for the make.fun bounty `u-akun-cuan-first-note-badge-presentation-sprint-
 python3 main.py
 ```
 
-`main.py` (stdlib + Pillow, no network, no external assets) writes one
-image to `/output/entry.png`: a 1024×1024 PNG, 84,578 bytes — inside the
+`main.py` (pure Python stdlib only — no Pillow, no network, no external
+assets; PNG encoded manually with zlib/struct) writes one
+image to `/output/entry.png`: a 1024×1024 PNG, 21,448 bytes — inside the
 gate of at most 1 MiB (1,048,576 bytes) and 1024×1024 pixels. `entry.png`
 in this repo is a preview copy of that exact output (byte-identical).
 
